@@ -1,7 +1,7 @@
 /**
  * Regression (fixed in probe 044259b / 31ece27): 32-bit sign extension was written `v - (1 << 32)`, which is v - 1
  * in JS (shift counts are mod 32), so asr, mult and fix2dez were wrong for negative longs; strcat appended raw bytes
- * after the NUL instead of joining the NUL-terminated texts (C# OpStrcat). Same bytes as the C test in native/.
+ * after the NUL instead of joining the NUL-terminated texts (C# OpStrcat). Same bytes as the C test in ediabasx-embedded test/test_vm.c.
  *   move L0,#-64.L ; asr L0,#$2.B ; move L1,#-3.L ; mult L1,#$4.L ; move L2,#-5.L ; fix2dez S0,L2 ;
  *   move S1,"abc" ; strcat S1,"def" ; eoj
  */
