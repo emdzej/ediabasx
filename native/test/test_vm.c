@@ -221,6 +221,43 @@ static void test_binary_params(void) {
     printf("  PASS: test_binary_params\n");
 }
 
+/* Regression (fixed in probe 044259b / 31ece27): 32-bit sign extension was written v - (1 << 32), so asr, mult and
+   fix2dez were wrong for negative longs; strcat appended raw bytes after the NUL instead of joining the texts
+   (C# OpStrcat). Code assembled with probe's best-parser assemble():
+     move L0,#-64.L ; asr L0,#$2.B ; move L1,#-3.L ; mult L1,#$4.L ; move L2,#-5.L ; fix2dez S0,L2 ;
+     move S1,"abc" ; strcat S1,"def" ; eoj */
+static void test_signed_and_strcat(void) {
+    static const uint8_t code[] = {
+        0x00, 0x47, 0x18, 0xc0, 0xff, 0xff, 0xff, 0x18, 0x45, 0x18, 0x02, 0x00, 0x47, 0x19, 0xfd, 0xff, 0xff, 0xff,
+        0x05, 0x47, 0x19, 0x04, 0x00, 0x00, 0x00, 0x00, 0x47, 0x1a, 0xfb, 0xff, 0xff, 0xff, 0x7a, 0x14, 0x1c, 0x1a,
+        0x00, 0x18, 0x1d, 0x04, 0x00, 0x61, 0x62, 0x63, 0x00, 0x7e, 0x18, 0x1d, 0x04, 0x00, 0x64, 0x65, 0x66, 0x00,
+        0x1d, 0x00
+    };
+    edxn_prg_t prg;
+    memset(&prg, 0, sizeof(prg));
+    edxn_prg_job_t job;
+    memset(&job, 0, sizeof(job));
+    strcpy(job.name, "J");
+    prg.header.version = 1;
+    prg.code = code;
+    prg.code_len = sizeof(code);
+    prg.jobs = &job;
+    prg.job_count = 1;
+    edxn_vm_t vm;
+    assert(edxn_vm_init(&vm, &prg) == EDXN_OK);
+    assert(edxn_vm_exec(&vm, "J", "") == EDXN_OK);
+    assert((int32_t)edxn_reg_get_l(&vm.regs, 0) == -16);   /* asr -64,2 (was -17) */
+    assert((int32_t)edxn_reg_get_l(&vm.regs, 1) == -12);   /* mult -3,4 */
+    size_t n;
+    const uint8_t *dez = edxn_reg_get_s(&vm.regs, 0, &n);
+    assert(n >= 2 && memcmp(dez, "-5", 2) == 0 && (n == 2 || dez[2] == 0));
+    const uint8_t *cat = edxn_reg_get_s(&vm.regs, 1, &n);
+    assert(n == 7 && memcmp(cat, "abcdef", 7) == 0);        /* text + NUL */
+    vm.prg = NULL;                                          /* prg/job are on the stack */
+    edxn_vm_free(&vm);
+    printf("  PASS: test_signed_and_strcat\n");
+}
+
 int main(void) {
     printf("VM core tests:\n");
     test_registers();
@@ -230,6 +267,7 @@ int main(void) {
     test_decode_instruction();
     test_binary_params();
     test_results();
+    test_signed_and_strcat();
     printf("All VM tests passed.\n");
     return 0;
 }

@@ -130,9 +130,9 @@ edxn_error_t edxn_op_arith(edxn_vm_t *vm, uint8_t op,
         if (len < 1) len = 1;
         v0 = edxn_resolve_int(vm, a0);
         v1 = edxn_resolve_int(vm, a1);
-        mask = edxn_mask(len); sm = edxn_sign_mask(len);
-        int32_t s0 = (v0 & (int32_t)sm) ? v0 - (1 << (len * 8)) : v0;
-        int32_t s1 = (v1 & (int32_t)sm) ? v1 - (1 << (len * 8)) : v1;
+        mask = edxn_mask(len);
+        int32_t s0 = edxn_sext((uint32_t)v0, len);
+        int32_t s1 = edxn_sext((uint32_t)v1, len);
         int64_t product = (int64_t)s0 * (int64_t)s1;
         uint32_t r32 = (uint32_t)(product & 0xFFFFFFFF);
         uint32_t lo = r32 & mask;
@@ -213,7 +213,7 @@ edxn_error_t edxn_op_arith(edxn_vm_t *vm, uint8_t op,
                 vm->flags.c = sign_set;
             } else {
                 vm->flags.c = ((uint32_t)v0 & (1u << (shift - 1))) != 0;
-                int32_t s = sign_set ? v0 - (int32_t)(1u << (len * 8)) : v0;
+                int32_t s = edxn_sext((uint32_t)v0, len);
                 result = (uint32_t)(s >> shift) & mask;
             }
         } else {

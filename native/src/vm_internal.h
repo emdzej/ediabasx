@@ -339,6 +339,15 @@ static inline uint32_t edxn_sign_mask(int byte_len) {
     return 1u << (byte_len * 8 - 1);
 }
 
+/* Value of the low `byte_len` bytes of `v` as a signed integer. (`1u << 32` is undefined, so the 32-bit case is
+   the plain int32 reinterpretation, never `v - (1 << (len*8))`.) */
+static inline int32_t edxn_sext(uint32_t v, int byte_len) {
+    if (byte_len >= 4) return (int32_t)v;
+    uint32_t m = edxn_mask(byte_len);
+    v &= m;
+    return (v & edxn_sign_mask(byte_len)) ? (int32_t)(v | ~m) : (int32_t)v;
+}
+
 /* ── New result set ───────────────────────────────────────────────── */
 
 static inline edxn_error_t edxn_vm_new_result_set(edxn_vm_t *vm) {

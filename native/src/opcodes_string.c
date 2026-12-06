@@ -231,12 +231,7 @@ edxn_error_t edxn_op_string(edxn_vm_t *vm, uint8_t op,
         int bw = edxn_operand_len(vm, a1, true);
         if (bw < 1) bw = 1;
         int32_t raw = edxn_resolve_int(vm, a1);
-        uint32_t mask = edxn_mask(bw);
-        uint32_t sm = edxn_sign_mask(bw);
-        uint32_t uraw = (uint32_t)raw & mask;
-        int32_t signed_val = (uraw & sm)
-            ? (int32_t)(uraw - (1u << (bw * 8)))
-            : (int32_t)uraw;
+        int32_t signed_val = edxn_sext((uint32_t)raw, bw);
         char buf[32];
         snprintf(buf, sizeof(buf), "%d", signed_val);
         edxn_write_string(vm, a0, buf);
@@ -245,6 +240,8 @@ edxn_error_t edxn_op_string(edxn_vm_t *vm, uint8_t op,
 
     /* strcat (0x7E) — string concatenation (truncating at S reg max) */
     case 0x7E: {
+        /* C# OpStrcat: string1 = arg0 up to its first NUL, string2 = arg1 up to its first NUL; string2 is cut to
+           ArrayMaxSize - (raw length of arg0); the result is string1 + string2 plus a NUL (SetStringData). */
         if (a0->kind != EDXN_OP_REG || a0->u.reg.type != EDXN_REG_S)
             return EDXN_ERR_OPERAND;
         int si = a0->u.reg.index;
@@ -252,12 +249,17 @@ edxn_error_t edxn_op_string(edxn_vm_t *vm, uint8_t op,
         const uint8_t *dst = edxn_reg_get_s(&vm->regs, si, &dlen);
         size_t slen;
         const uint8_t *src = edxn_resolve_binary(vm, a1, &slen);
-        size_t remaining = EDXN_S_REG_MAXLEN > dlen ? EDXN_S_REG_MAXLEN - dlen : 0;
-        if (slen > remaining) slen = remaining;
-        uint8_t tmp[EDXN_S_REG_MAXLEN];
-        memcpy(tmp, dst, dlen);
-        if (slen > 0 && src) memcpy(tmp + dlen, src, slen);
-        edxn_reg_set_s(&vm->regs, si, tmp, dlen + slen);
+        size_t n1 = 0, n2 = 0;
+        while (dst && n1 < dlen && dst[n1]) n1++;
+        while (src && n2 < slen && src[n2]) n2++;
+        if (dlen + n2 > EDXN_S_REG_MAXLEN) n2 = EDXN_S_REG_MAXLEN > dlen ? EDXN_S_REG_MAXLEN - dlen : 0;
+        uint8_t tmp[EDXN_S_REG_MAXLEN + 1];
+        if (n1) memcpy(tmp, dst, n1);
+        if (n2) memcpy(tmp + n1, src, n2);
+        size_t out = n1 + n2;
+        if (out) tmp[out++] = 0;
+        if (out > EDXN_S_REG_MAXLEN) out = EDXN_S_REG_MAXLEN;
+        edxn_reg_set_s(&vm->regs, si, tmp, out);
         return EDXN_OK;
     }
 

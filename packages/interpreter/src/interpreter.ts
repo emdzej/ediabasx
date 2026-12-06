@@ -738,6 +738,17 @@ function signMaskForLen(len: number): number {
   return (1 << (len * 8 - 1)) >>> 0;
 }
 
+/**
+ * The low `len` bytes of `v` as a signed integer. `1 << 32` is 1 in JS (shift counts are mod 32), so the 32-bit case
+ * must not be written as `v - (1 << (len * 8))`. Mirrors C `edxn_sext`.
+ */
+export function signExtend(v: number, len: number): number {
+  if (len >= 4) return v | 0;
+  const bits = len * 8;
+  const u = v & ((1 << bits) - 1);
+  return u & (1 << (bits - 1)) ? u - (1 << bits) : u;
+}
+
 function updateZS(value: number, len: number): { z: boolean; s: boolean } {
   const mask = maskForLen(len);
   const masked = value & mask;
@@ -1556,10 +1567,9 @@ export class Interpreter {
         const len = Math.max(1, getOperandLen(state, arg0, true));
         const val0 = readPolyValue(state, arg0, len);
         const val1 = readPolyValue(state, arg1, len);
-        const sm = signMaskForLen(len);
         // Sign-extend operands (matching C# SByte/Int16/Int32 cast).
-        const s0 = (val0 & sm) ? val0 - (1 << (len * 8)) : val0;
-        const s1 = (val1 & sm) ? val1 - (1 << (len * 8)) : val1;
+        const s0 = signExtend(val0, len);
+        const s1 = signExtend(val1, len);
         const lowMask = maskForLen(len);
         // 32-bit `result` (un-truncated to len, but truncated to 32-bit width
         // by the C# (EdValueType) cast).
@@ -1702,7 +1712,7 @@ export class Interpreter {
             if (shift >= len * 8) {
               result = signSet ? mask : 0;
             } else {
-              const signed = signSet ? val0 - (1 << (len * 8)) : val0;
+              const signed = signExtend(val0, len);
               result = (signed >> shift) & mask;
             }
           } else if (shift === 0) {
@@ -2477,8 +2487,7 @@ export class Interpreter {
       0x7a: async (state, arg0, arg1) => {
         const len = fixFormatLen(state, arg1);
         const raw = readPolyValue(state, arg1, len);
-        const signMask = 1 << (len * 8 - 1);
-        const signed = (raw & signMask) ? raw - (1 << (len * 8)) : raw;
+        const signed = signExtend(raw, len);
         writePolyString(state, arg0, signed.toString(10));
       },
       // 0x7b: tabset - C# uses GetStringData on arg0.
@@ -2510,22 +2519,22 @@ export class Interpreter {
           );
         }
       },
-      // 0x7e: strcat - concatenate strings, silently truncating the source to
-      // fit `ArrayMaxSize`. C# `OpStrcat` uses `arg0.GetDataLen()` (raw byte
-      // length of the destination register, ignoring null trim) as the budget
-      // base, so the truncation budget is in bytes — not in UTF-8 characters.
-      // We compute byte-length via the cp1252 encoding to match.
+      // 0x7e: strcat - C# OpStrcat (EdOperations.cs): string1 = arg0 up to its first NUL, string2 = arg1 up to its
+      // first NUL (GetStringData); string2 is cut to ArrayMaxSize - arg0.GetDataLen() (the raw length, NUL included);
+      // the result is string1 + string2 plus a terminating NUL (SetStringData). Mirrors C opcodes_string.c 0x7E.
       0x7e: async (state, arg0, arg1) => {
         const dest = requireStringRegister(arg0);
-        const leftBytes = getBinaryValue(state.registers, dest);
-        let rightBytes = readPolyBytes(state, arg1);
-        const remaining = ARRAY_MAX_SIZE - leftBytes.length;
-        if (rightBytes.length > Math.max(0, remaining)) {
-          rightBytes = rightBytes.subarray(0, Math.max(0, remaining));
-        }
-        const merged = new Uint8Array(leftBytes.length + rightBytes.length);
-        merged.set(leftBytes);
-        merged.set(rightBytes, leftBytes.length);
+        const leftRaw = getBinaryValue(state.registers, dest);
+        const rightRaw = readPolyBytes(state, arg1);
+        const nul = (b: Uint8Array) => { const i = b.indexOf(0); return i < 0 ? b : b.subarray(0, i); };
+        const left = nul(leftRaw);
+        let right = nul(rightRaw);
+        if (leftRaw.length + right.length > ARRAY_MAX_SIZE) right = right.subarray(0, Math.max(0, ARRAY_MAX_SIZE - leftRaw.length));
+        const total = left.length + right.length;
+        const merged = new Uint8Array(total > 0 ? Math.min(total + 1, ARRAY_MAX_SIZE) : 0);
+        merged.set(left.subarray(0, merged.length));
+        if (merged.length > left.length) merged.set(right.subarray(0, merged.length - left.length), left.length);
+        if (total > 0 && total < ARRAY_MAX_SIZE) merged[total] = 0;
         setBinaryValue(state.registers, dest, merged);
       },
       0x7f: async (state, arg0) => {
